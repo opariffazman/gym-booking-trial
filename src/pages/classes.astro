@@ -1,0 +1,77 @@
+---
+import { listClasses } from "gym-booking/booking";
+import { env } from "cloudflare:workers";
+import Base from "../layouts/Base.astro";
+
+const user = Astro.locals.user;
+const classes = await listClasses((env as unknown as { DB: D1Database }).DB, user?.id);
+// Trial default; a real build reads the gym's time zone from settings.
+const when = new Intl.DateTimeFormat("en-MY", {
+	timeZone: "Asia/Kuala_Lumpur",
+	weekday: "short",
+	day: "numeric",
+	month: "short",
+	hour: "numeric",
+	minute: "2-digit",
+});
+Astro.response.headers.set("Cache-Control", "private, no-store");
+---
+
+<Base title="Classes">
+	<section class="classes">
+		<h1>Upcoming classes</h1>
+		<p>
+			{user
+				? `Signed in as ${user.name ?? user.email}`
+				: <a href="/_emdash/admin/login?redirect=/classes">Sign in to book</a>}
+		</p>
+		<p id="notice" role="status"></p>
+		{classes.length === 0 && <p>No classes scheduled yet.</p>}
+		<ul>
+			{classes.map((c) => (
+				<li>
+					<div>
+						<strong>{c.title}</strong>
+						<span>{when.format(new Date(c.starts_at))} · {c.coach}</span>
+						<span>{c.capacity - c.booked} of {c.capacity} spots left</span>
+					</div>
+					{user &&
+						(c.mine ? (
+							<button data-action="cancel" data-class={c.id}>Cancel booking</button>
+						) : (
+							<button data-action="book" data-class={c.id} disabled={c.booked >= c.capacity}>
+								{c.booked >= c.capacity ? "Full" : "Book"}
+							</button>
+						))}
+				</li>
+			))}
+		</ul>
+	</section>
+</Base>
+
+<style>
+	.classes { max-width: 36rem; margin: 2rem auto; padding: 0 1rem; }
+	ul { list-style: none; padding: 0; }
+	li { display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+		padding: 1rem 0; border-bottom: 1px solid #8884; }
+	li span { display: block; font-size: 0.9rem; opacity: 0.75; }
+	button { min-height: 44px; min-width: 8rem; cursor: pointer; }
+	button:disabled { cursor: default; }
+</style>
+
+<script>
+	for (const button of document.querySelectorAll<HTMLButtonElement>("button[data-action]")) {
+		button.addEventListener("click", async () => {
+			button.disabled = true;
+			const response = await fetch(`/_emdash/api/plugins/gym-booking/${button.dataset.action}`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "X-EmDash-Request": "1" },
+				body: JSON.stringify({ classId: button.dataset.class }),
+			});
+			if (response.ok) return location.reload();
+			const body = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
+			document.getElementById("notice")!.textContent = body?.error?.message ?? "Something went wrong";
+			button.disabled = false;
+		});
+	}
+</script>
